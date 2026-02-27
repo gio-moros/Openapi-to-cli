@@ -3,6 +3,8 @@ import { hideBin } from "yargs/helpers";
 import chalk from "chalk";
 import { parseSpec } from "./core/parser.js";
 import { OperationRegistry } from "./core/registry.js";
+import { listLanguages } from "./codegen/languages.js";
+import { parseModelString, getDefaultProvider } from "./ai/providers/index.js";
 
 export async function run(argv: string[]) {
   const args = await yargs(argv)
@@ -66,15 +68,81 @@ export async function run(argv: string[]) {
             type: "string",
             default: "./api-client",
           })
-          .option("format", {
-            alias: "f",
-            describe: "Output format",
-            choices: ["typescript", "curl", "fetch"] as const,
-            default: "typescript" as const,
+          .option("lang", {
+            alias: "l",
+            describe: `Target language (${listLanguages().join(", ")})`,
+            type: "string",
+            default: "typescript",
+          })
+          .option("provider", {
+            alias: "p",
+            describe: "LLM provider/model (e.g. anthropic/claude-sonnet-4-20250514, openai/gpt-4o)",
+            type: "string",
           }),
       async (args) => {
-        await handleCodegen(args.spec, args.output, args.format);
+        await handleCodegen(args.spec, args.output, args.lang, args.provider);
       }
+    )
+    .command(
+      "skills",
+      "Manage specli skills",
+      (y) =>
+        y
+          .command(
+            "list",
+            "List all discovered skills",
+            {},
+            async () => {
+              const { loadSkills } = await import("./skills/index.js");
+              const skills = await loadSkills();
+              const all = skills.all();
+              if (all.length === 0) {
+                console.log(chalk.dim("No skills found."));
+                console.log(chalk.dim("Run 'specli skills init' to create a skills directory."));
+                return;
+              }
+              console.log(chalk.bold(`\n  Found ${all.length} skill(s):\n`));
+              for (const s of all) {
+                const langLabel = s.language ? chalk.cyan(` [${s.language}]`) : "";
+                console.log(`  ${chalk.bold(s.name)} (${s.type})${langLabel}`);
+                console.log(chalk.dim(`    ${s.description}`));
+                console.log(chalk.dim(`    ${s.filePath}`));
+              }
+              console.log();
+            }
+          )
+          .command(
+            "init",
+            "Create .specli/skills/ directory with an example skill",
+            {},
+            async () => {
+              const { mkdir, writeFile } = await import("node:fs/promises");
+              const { resolve } = await import("node:path");
+              const dir = resolve(".specli/skills");
+              await mkdir(dir, { recursive: true });
+              const exampleSkill = `---
+name: example-skill
+type: codegen
+description: Example skill — customize this for your project
+language: python
+priority: 10
+---
+
+## Instructions
+
+Add any custom instructions for code generation here.
+For example:
+- Use specific libraries
+- Follow certain coding conventions
+- Add custom error handling patterns
+`;
+              await writeFile(resolve(dir, "example.md"), exampleSkill);
+              console.log(chalk.green(`Created ${dir}/`));
+              console.log(chalk.dim(`  Example skill: ${dir}/example.md`));
+            }
+          )
+          .demandCommand(1, "Please specify a skills subcommand: list, init"),
+      () => {}
     )
     .help()
     .version()
@@ -244,26 +312,38 @@ async function handleCall(
 async function handleCodegen(
   specPath: string,
   output: string,
-  format: string
+  lang: string,
+  providerStr?: string
 ) {
   try {
     const api = await parseSpec(specPath);
     const registry = OperationRegistry.fromApi(api);
     const { generateClient } = await import("./codegen/generator.js");
+    const providerConfig = providerStr ? parseModelString(providerStr) : undefined;
+
+    if (lang !== "typescript") {
+      const providerName = providerConfig
+        ? `${providerConfig.provider}/${providerConfig.model}`
+        : getDefaultProvider()?.name ?? "no provider";
+      console.log(chalk.dim(`Using ${providerName} for ${lang} generation...`));
+    }
 
     console.log(
-      chalk.dim(`Generating ${format} client from ${api.info.title}...`)
+      chalk.dim(`Generating ${lang} client from ${api.info.title}...`)
     );
 
-    await generateClient(api, registry, output, format);
+    await generateClient(api, registry, output, lang, providerConfig);
 
     console.log(
       chalk.green(`\nClient generated successfully at: ${output}/`)
     );
-    console.log(chalk.dim(`  Types:     ${output}/types.ts`));
-    console.log(chalk.dim(`  Client:    ${output}/client.ts`));
-    console.log(chalk.dim(`  Index:     ${output}/index.ts`));
-    console.log(chalk.dim(`  Package:   ${output}/package.json`));
+
+    // List generated files
+    const { readdir } = await import("node:fs/promises");
+    const files = await readdir(output);
+    for (const file of files) {
+      console.log(chalk.dim(`  ${output}/${file}`));
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(chalk.red(`Code generation failed: ${msg}`));

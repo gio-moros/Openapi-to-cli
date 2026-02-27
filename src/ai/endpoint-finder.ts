@@ -1,14 +1,14 @@
 import type { CommandContext, CommandOutput } from "../commands/registry.js";
+import { getDefaultProvider } from "./providers/index.js";
 
 export async function findEndpoint(
   query: string,
   ctx: CommandContext
 ): Promise<CommandOutput[]> {
-  // Check for available AI providers
-  const anthropicKey = process.env["ANTHROPIC_API_KEY"];
+  const provider = getDefaultProvider();
 
-  if (anthropicKey) {
-    return findWithAnthropic(query, ctx, anthropicKey);
+  if (provider) {
+    return findWithLlm(query, ctx, provider);
   }
 
   // Fallback to fuzzy search
@@ -31,15 +31,11 @@ export async function findEndpoint(
   return [{ type: "text", content: lines.join("\n") }];
 }
 
-async function findWithAnthropic(
+async function findWithLlm(
   query: string,
   ctx: CommandContext,
-  apiKey: string
+  provider: import("./types.js").LlmProvider
 ): Promise<CommandOutput[]> {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  const client = new Anthropic({ apiKey });
-
-  // Build a compact operation summary for the AI
   const opSummary = ctx.registry.operations.map((op) => ({
     id: op.operationId,
     method: op.method.toUpperCase(),
@@ -70,18 +66,12 @@ Respond with a JSON object:
 If no good match exists, respond with:
 { "operationId": null, "confidence": 0, "explanation": "reason" }`;
 
-  const message = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 1024,
-    system: systemPrompt,
-    messages: [{ role: "user", content: query }],
-  });
-
-  const responseText =
-    message.content[0]?.type === "text" ? message.content[0].text : "";
+  const responseText = await provider.complete([
+    { role: "system", content: systemPrompt },
+    { role: "user", content: query },
+  ], { maxTokens: 1024 });
 
   try {
-    // Extract JSON from response
     const jsonMatch = responseText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       return [{ type: "text", content: responseText }];

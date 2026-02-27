@@ -5,7 +5,7 @@ registerCommand({
   name: "export",
   aliases: ["snippet", "gen"],
   description: "Generate code snippet for an operation",
-  usage: "/export <operationId> [--format curl|fetch|axios]",
+  usage: "/export <operationId> [--format curl|fetch|axios] [--lang python|go|...]",
   execute: async (
     args: string[],
     ctx: CommandContext
@@ -15,7 +15,7 @@ registerCommand({
         {
           type: "error",
           content:
-            "Usage: /export <operationId> [--format curl|fetch|axios]\nExample: /export listPets --format curl",
+            "Usage: /export <operationId> [--format curl|fetch|axios] [--lang python]\nExample: /export listPets --format curl",
         },
       ];
     }
@@ -28,17 +28,25 @@ registerCommand({
       ];
     }
 
-    // Parse format flag
+    // Parse flags
     let format = "curl";
+    let lang: string | undefined;
     for (let i = 1; i < args.length; i++) {
       if (args[i] === "--format" && i + 1 < args.length) {
         format = args[++i]!;
+      } else if (args[i] === "--lang" && i + 1 < args.length) {
+        lang = args[++i]!;
       }
     }
 
     const baseUrl =
       ctx.config.baseUrl ?? ctx.api.servers[0]?.url ?? "https://api.example.com";
     const url = `${baseUrl}${op.path}`;
+
+    // If --lang is specified and not a built-in format, use LLM to generate
+    if (lang && !["curl", "fetch", "axios"].includes(lang)) {
+      return generateLlmSnippet(op, url, lang, ctx);
+    }
 
     switch (format) {
       case "curl":
@@ -51,7 +59,7 @@ registerCommand({
         return [
           {
             type: "error",
-            content: `Unknown format: ${format}. Options: curl, fetch, axios`,
+            content: `Unknown format: ${format}. Options: curl, fetch, axios (or use --lang for any language)`,
           },
         ];
     }
@@ -144,4 +152,62 @@ function generateAxios(
   code += `});\n\nconsole.log(data);`;
 
   return code;
+}
+
+async function generateLlmSnippet(
+  op: { method: string; path: string; operationId: string; summary?: string; parameters: Array<{ name: string; in: string; required: boolean; schema?: { type?: string } }>; requestBody?: { contentType: string; required: boolean } },
+  url: string,
+  lang: string,
+  ctx: CommandContext
+): Promise<CommandOutput[]> {
+  try {
+    const { getDefaultProvider } = await import("../ai/providers/index.js");
+    const provider = getDefaultProvider();
+    if (!provider) {
+      return [
+        {
+          type: "error",
+          content: `No LLM provider available for ${lang} snippet generation. Set an API key (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)`,
+        },
+      ];
+    }
+
+    const { getLanguage } = await import("../codegen/languages.js");
+    const langDef = getLanguage(lang);
+
+    const opInfo = JSON.stringify({
+      operationId: op.operationId,
+      method: op.method.toUpperCase(),
+      path: op.path,
+      url,
+      summary: op.summary,
+      parameters: op.parameters,
+      hasBody: !!op.requestBody,
+      bodyContentType: op.requestBody?.contentType,
+    }, null, 2);
+
+    const code = await provider.complete([
+      {
+        role: "system",
+        content: `You are an expert ${langDef.name} developer. Generate a concise, ready-to-use code snippet for calling a single API endpoint using ${langDef.httpLibrary}. Output ONLY the code, no markdown fences or explanations.`,
+      },
+      {
+        role: "user",
+        content: `Generate a ${langDef.name} snippet for this API call:\n${opInfo}`,
+      },
+    ], { maxTokens: 2048, temperature: 0 });
+
+    // Strip code fences if present
+    let result = code.trim();
+    if (result.startsWith("```")) {
+      const firstNewline = result.indexOf("\n");
+      result = result.slice(firstNewline + 1);
+      if (result.endsWith("```")) result = result.slice(0, -3).trim();
+    }
+
+    return [{ type: "text", content: result }];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return [{ type: "error", content: `LLM snippet generation failed: ${msg}` }];
+  }
 }

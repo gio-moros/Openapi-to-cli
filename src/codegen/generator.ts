@@ -3,24 +3,27 @@ import { join, resolve } from "node:path";
 import type { ParsedApi } from "../core/parser.js";
 import type { OperationRegistry, Operation, Parameter } from "../core/registry.js";
 import type { OpenAPIV3 } from "openapi-types";
+import type { ProviderConfig } from "../ai/types.js";
 
 export async function generateClient(
   api: ParsedApi,
   registry: OperationRegistry,
   outputDir: string,
-  format: string
+  language: string,
+  providerConfig?: ProviderConfig
 ): Promise<void> {
   const absDir = resolve(outputDir);
   await mkdir(absDir, { recursive: true });
 
-  switch (format) {
-    case "typescript":
-      await generateTypeScriptClient(api, registry, absDir);
-      break;
-    default:
-      throw new Error(
-        `Unknown format: ${format}. Supported: typescript`
-      );
+  if (language === "typescript") {
+    await generateTypeScriptClient(api, registry, absDir);
+  } else {
+    const { generateWithLlm } = await import("./llm-generator.js");
+    await generateWithLlm(api, registry, absDir, {
+      language,
+      provider: providerConfig,
+      onProgress: (msg) => console.log(msg),
+    });
   }
 }
 

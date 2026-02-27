@@ -73,9 +73,15 @@ describe("generateClient", () => {
     expect(pkg.type).toBe("module");
   });
 
-  it("should throw on unknown format", async () => {
+  it("should throw when no LLM provider for non-typescript languages", async () => {
     await expect(
       generateClient(api, registry, OUTPUT_DIR, "python")
-    ).rejects.toThrow("Unknown format");
+    ).rejects.toThrow("No LLM provider available");
+  });
+
+  it("should throw on truly unknown language", async () => {
+    await expect(
+      generateClient(api, registry, OUTPUT_DIR, "brainfuck")
+    ).rejects.toThrow("Unknown language");
   });
 });

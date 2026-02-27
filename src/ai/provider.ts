@@ -1,3 +1,6 @@
+import type { LlmProvider } from "./types.js";
+import { getDefaultProvider } from "./providers/index.js";
+
 export interface AiProvider {
   name: string;
   isAvailable(): boolean;
@@ -5,25 +8,20 @@ export interface AiProvider {
 }
 
 export function getAvailableProvider(): AiProvider | null {
-  if (process.env["ANTHROPIC_API_KEY"]) {
-    return {
-      name: "anthropic",
-      isAvailable: () => true,
-      complete: async (system, prompt) => {
-        const { default: Anthropic } = await import("@anthropic-ai/sdk");
-        const client = new Anthropic({
-          apiKey: process.env["ANTHROPIC_API_KEY"],
-        });
-        const msg = await client.messages.create({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 1024,
-          system,
-          messages: [{ role: "user", content: prompt }],
-        });
-        return msg.content[0]?.type === "text" ? msg.content[0].text : "";
-      },
-    };
-  }
+  const llm = getDefaultProvider();
+  if (!llm) return null;
 
-  return null;
+  return {
+    name: llm.name,
+    isAvailable: () => llm.isAvailable(),
+    complete: async (system, prompt) => {
+      return llm.complete([
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ], { maxTokens: 1024 });
+    },
+  };
 }
+
+export { getDefaultProvider, createProvider, parseModelString, listAvailableProviders } from "./providers/index.js";
+export type { LlmProvider, LlmMessage, LlmOptions, ProviderConfig } from "./types.js";
