@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { parseSpec } from "./core/parser.js";
 import { OperationRegistry } from "./core/registry.js";
 import { listLanguages } from "./codegen/languages.js";
+import { listFrameworks } from "./codegen/frameworks.js";
 import { parseModelString, getDefaultProvider } from "./ai/providers/index.js";
 
 export async function run(argv: string[]) {
@@ -81,6 +82,54 @@ export async function run(argv: string[]) {
           }),
       async (args) => {
         await handleCodegen(args.spec, args.output, args.lang, args.provider);
+      }
+    )
+    .command(
+      "ui",
+      "Generate frontend UI components from a spec",
+      (y) =>
+        y
+          .option("spec", {
+            alias: "s",
+            describe: "Path or URL to OpenAPI spec",
+            type: "string",
+            demandOption: true,
+          })
+          .option("output", {
+            alias: "o",
+            describe: "Output directory",
+            type: "string",
+            default: "./api-ui",
+          })
+          .option("framework", {
+            alias: "f",
+            describe: `Target framework (${listFrameworks().join(", ")})`,
+            type: "string",
+            default: "react",
+          })
+          .option("provider", {
+            alias: "p",
+            describe: "LLM provider/model (e.g. anthropic/claude-sonnet-4-20250514, openai/gpt-4o)",
+            type: "string",
+          })
+          .option("operations", {
+            describe: "Specific operation IDs (comma-separated)",
+            type: "string",
+          })
+          .option("crud-only", {
+            describe: "Only generate CRUD pages (skip standalone operations)",
+            type: "boolean",
+            default: false,
+          }),
+      async (args) => {
+        await handleUiGen(
+          args.spec,
+          args.output,
+          args.framework,
+          args.provider,
+          args.operations,
+          args["crud-only"]
+        );
       }
     )
     .command(
@@ -347,6 +396,61 @@ async function handleCodegen(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(chalk.red(`Code generation failed: ${msg}`));
+    process.exit(1);
+  }
+}
+
+async function handleUiGen(
+  specPath: string,
+  output: string,
+  framework: string,
+  providerStr?: string,
+  operationsStr?: string,
+  crudOnly?: boolean
+) {
+  try {
+    const api = await parseSpec(specPath);
+    const registry = OperationRegistry.fromApi(api);
+    const { generateUi } = await import("./codegen/ui-generator.js");
+    const providerConfig = providerStr ? parseModelString(providerStr) : undefined;
+
+    const providerName = providerConfig
+      ? `${providerConfig.provider}/${providerConfig.model}`
+      : getDefaultProvider()?.name ?? "no provider";
+    console.log(chalk.dim(`Using ${providerName} for ${framework} UI generation...`));
+
+    const operations = operationsStr
+      ? operationsStr.split(",").map((s) => s.trim())
+      : undefined;
+
+    await generateUi(api, registry, output, {
+      framework,
+      provider: providerConfig,
+      operations,
+      crudOnly,
+      onProgress: (msg) => console.log(chalk.dim(msg)),
+    });
+
+    console.log(
+      chalk.green(`\n${framework} UI components generated successfully at: ${output}/`)
+    );
+
+    // List generated files recursively
+    const { readdir } = await import("node:fs/promises");
+    const listFiles = async (dir: string, prefix = "") => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          await listFiles(`${dir}/${entry.name}`, `${prefix}${entry.name}/`);
+        } else {
+          console.log(chalk.dim(`  ${prefix}${entry.name}`));
+        }
+      }
+    };
+    await listFiles(output);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(chalk.red(`UI generation failed: ${msg}`));
     process.exit(1);
   }
 }

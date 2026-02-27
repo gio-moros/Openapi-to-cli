@@ -1,8 +1,8 @@
 # specli
 
-Interactive OpenAPI CLI — explore, call, and generate client code in **any programming language** from any API spec.
+Interactive OpenAPI CLI — explore, call, generate client code, and **build frontend UIs** from any API spec.
 
-specli replaces SDKs. Point it at an OpenAPI spec and get a fully generated API client in Python, Go, Rust, TypeScript, Java, and more — powered by LLMs.
+specli replaces SDKs. Point it at an OpenAPI spec and get a fully generated API client in Python, Go, Rust, TypeScript, Java, and more — or generate complete React, Vue, and Svelte UIs with forms, data tables, and CRUD pages — all powered by LLMs.
 
 ## Installation
 
@@ -23,6 +23,9 @@ specli codegen --spec api.yaml --lang python --output ./client
 
 # Generate a Go client with a specific LLM
 specli codegen --spec api.yaml --lang go --provider openai/gpt-4o --output ./client
+
+# Generate a React UI with forms, tables, and CRUD pages
+specli ui --spec api.yaml --framework react --output ./ui
 
 # List all endpoints
 specli list --spec api.yaml
@@ -53,6 +56,34 @@ specli codegen --spec <path> --lang <language> [--provider <provider/model>] [--
 | `--output` | `-o` | `./api-client` | Output directory |
 
 **TypeScript** generation uses built-in templates (no LLM required). All other languages use an LLM.
+
+### `specli ui` — Generate Frontend UI
+
+```bash
+specli ui --spec <path> --framework <framework> [--provider <provider/model>] [--output <dir>]
+```
+
+| Flag | Alias | Default | Description |
+|------|-------|---------|-------------|
+| `--spec` | `-s` | required | Path or URL to OpenAPI spec |
+| `--framework` | `-f` | `react` | Target framework (react, vue, svelte) |
+| `--provider` | `-p` | auto-detect | LLM provider/model |
+| `--output` | `-o` | `./api-ui` | Output directory |
+| `--operations` | | all | Comma-separated operation IDs |
+| `--crud-only` | | `false` | Only generate CRUD pages |
+
+Generates complete frontend components from your API spec:
+
+```bash
+# React UI with all detected CRUD pages
+specli ui --spec petstore.yaml --framework react --output ./ui
+
+# Vue 3 UI, CRUD pages only
+specli ui --spec api.yaml --framework vue --crud-only
+
+# Svelte UI for specific operations
+specli ui --spec api.yaml --framework svelte --operations listPets,createPets
+```
 
 ### `specli list` — List Endpoints
 
@@ -89,6 +120,7 @@ Inside the interactive REPL:
 | `/set baseUrl\|format\|verbose\|header` | Change settings |
 | `/export <id> [--format curl\|fetch\|axios] [--lang python]` | Generate code snippet |
 | `/codegen [--lang python] [--provider openai]` | Generate full client |
+| `/ui [--framework react] [--output ./api-ui]` | Generate frontend UI components |
 | `/ask <question>` | AI-powered natural language endpoint discovery |
 | `/history [--last n]` | View command history |
 | `/help [command]` | Show help |
@@ -109,6 +141,48 @@ Inside the interactive REPL:
 | Swift | `.swift` | URLSession | camelCase | Yes |
 
 TypeScript is generated with built-in templates (zero LLM usage). All other languages use an LLM provider.
+
+## Supported Frameworks (UI Generation)
+
+| Framework | Extension | Component Pattern | State | Form Library |
+|-----------|-----------|-------------------|-------|-------------|
+| React | `.tsx` | Functional components | Hooks | react-hook-form |
+| Vue 3 | `.vue` | SFC + Composition API | Composition API | vee-validate |
+| Svelte 5 | `.svelte` | Runes | Runes | native |
+
+### CRUD Detection
+
+specli automatically detects CRUD patterns in your API spec. Operations are grouped by base path and classified by HTTP method:
+
+| Pattern | Detection |
+|---------|-----------|
+| `GET /pets` | List operation |
+| `POST /pets` | Create operation |
+| `GET /pets/{id}` | Read (detail) operation |
+| `PUT/PATCH /pets/{id}` | Update operation |
+| `DELETE /pets/{id}` | Delete operation |
+
+A resource qualifies as a CRUD group when it has at least 2 matching operations. Resource names are derived from paths: `/pets` → `Pet`, `/user-accounts` → `UserAccount`.
+
+### Generated UI Output
+
+For a petstore spec with React:
+
+```
+api-ui/
+  types.ts                    # TypeScript types from schemas
+  hooks/
+    usePets.ts                # useListPets, useCreatePet, useShowPetById, useDeletePet
+  components/
+    pets/
+      PetForm.tsx             # Form from request schema (validated fields)
+      PetList.tsx             # Data table from response array schema
+      PetDetail.tsx           # Detail card from response object schema
+  pages/
+    PetsPage.tsx              # Full CRUD page composing form + table + hooks
+  index.ts                    # Barrel exports
+  package.json                # Framework dependencies
+```
 
 ## LLM Providers
 
@@ -214,6 +288,9 @@ See `examples/skills/` for ready-to-use skills:
 - **`go-fmt.md`** — Run gofmt after Go codegen
 - **`custom-headers.md`** — Add custom auth methods to clients
 - **`verbose-logging.md`** — Add request/response logging
+- **`react-tailwind.md`** — Use Tailwind CSS in React UI components
+- **`vue-pinia.md`** — Use Pinia stores in Vue UI components
+- **`prettier-ui.md`** — Run Prettier after UI generation
 
 ## Authentication
 
@@ -251,6 +328,17 @@ petstore-client/
   requirements.txt     # Dependencies (httpx, pydantic)
 ```
 
+### Generate a React UI from Petstore
+
+```bash
+ANTHROPIC_API_KEY=sk-... specli ui \
+  --spec https://petstore3.swagger.io/api/v3/openapi.json \
+  --framework react \
+  --output ./petstore-ui
+```
+
+Generates forms, data tables, API hooks, and full CRUD pages for detected resources (Pet, Store, User).
+
 ### Interactive API Exploration
 
 ```bash
@@ -261,6 +349,7 @@ specli https://docs.alpaca.markets/openapi/broker-api.json
 > /ask "how do I create a new brokerage account?"
 > /export createAccount --lang python
 > /codegen --lang go --output ./alpaca-go-client
+> /ui --framework react --output ./alpaca-ui
 ```
 
 ### Large Spec Handling
@@ -278,7 +367,7 @@ git clone <repo>
 cd specli
 npm install
 npm run dev -- ./test/fixtures/petstore.yaml   # Run from source
-npm test                                        # Run tests (67 tests)
+npm test                                        # Run tests (109 tests)
 npm run lint                                    # TypeScript type check
 npm run build                                   # Build for distribution
 ```
@@ -302,9 +391,14 @@ src/
   codegen/
     generator.ts          # Router: TypeScript template or LLM
     llm-generator.ts      # Multi-step LLM code generation
+    ui-generator.ts       # Frontend UI generation orchestrator
     spec-minifier.ts      # Spec compression for LLM context
+    ui-spec-minifier.ts   # Schema-rich minifier for UI prompts
     languages.ts          # Language definitions (10 languages)
+    frameworks.ts         # Framework definitions (React, Vue, Svelte)
+    crud-detector.ts      # CRUD group detection from operations
     prompts.ts            # Code generation prompts
+    ui-prompts.ts         # UI component LLM prompts
     emitter.ts            # File writer
   commands/               # REPL commands (/list, /call, /codegen, etc.)
   core/
